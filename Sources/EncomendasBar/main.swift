@@ -398,6 +398,7 @@ struct ParcelCard: View {
     let onSave: (String, String, CarrierInfo?) -> Bool
     @State private var showingEdit = false
     @State private var showingDelete = false
+    @State private var loadingSince: Date?
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -411,6 +412,11 @@ struct ParcelCard: View {
                     Text(parcel.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
                         .onTapGesture(count: 2) { showingEdit = true }
                     Spacer()
+                    if parcel.phase == .delivered {
+                        Button(action: onRemove) {
+                            Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(.green)
+                        }.buttonStyle(.plain).help("Recebi. Remover da lista")
+                    }
                     Button { showingEdit = true } label: {
                         Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(.secondary)
                     }.buttonStyle(.plain).help("Editar encomenda")
@@ -444,8 +450,20 @@ struct ParcelCard: View {
                     Label("Previsão: \(estimate.formatted(date: .abbreviated, time: .omitted))", systemImage: "calendar")
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                 }
-                if loading || parcel.lookupMessage != "Dados da 17TRACK" {
-                    Text(loading ? "Consultando…" : (parcel.lookupMessage ?? "Aguardando consulta"))
+                if parcel.phase == .delivered {
+                    Text("Recebeu? Toque no ✓ para remover da lista.")
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+                if loading {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text("Consultando a 17TRACK… \(elapsedSeconds(at: context.date)) s")
+                        }
+                    }
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+                } else if parcel.lookupMessage != "Dados da 17TRACK" {
+                    Text(parcel.lookupMessage ?? "Aguardando consulta")
                     .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(3)
                 }
                 Text(parcel.trackingCode).font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
@@ -458,6 +476,13 @@ struct ParcelCard: View {
         .confirmationDialog("Excluir esta encomenda?", isPresented: $showingDelete) {
             Button("Excluir", role: .destructive, action: onRemove)
         }
+        .onAppear { if loading && loadingSince == nil { loadingSince = .now } }
+        .onChange(of: loading) { isLoading in loadingSince = isLoading ? .now : nil }
+    }
+
+    private func elapsedSeconds(at date: Date) -> Int {
+        guard let loadingSince else { return 0 }
+        return max(0, Int(date.timeIntervalSince(loadingSince)))
     }
 
     private var accent: Color {
