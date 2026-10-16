@@ -10,12 +10,14 @@ final class AppModel: ObservableObject {
     @Published var loading: Set<UUID> = []
     @Published private(set) var hasToken = false
     private let store: ParcelStore
+    private let keyStore: APIKeyStore
     private var apiToken: String?
 
     init() throws {
         store = try ParcelStore()
+        keyStore = try APIKeyStore()
         parcels = store.parcels
-        apiToken = TokenStore.read()
+        apiToken = try keyStore.read()
         hasToken = apiToken != nil
     }
 
@@ -46,7 +48,12 @@ final class AppModel: ObservableObject {
     func setToken(_ token: String) {
         let previous = apiToken
         let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard TokenStore.save(cleaned) else { message = "Não foi possível salvar a chave no Chaves do macOS."; return }
+        guard cleaned.isEmpty || cleaned.hasPrefix("apik_") else {
+            message = "Cole a chave de API Ship24, que começa com apik_. A senha da conta não funciona aqui."
+            return
+        }
+        do { try keyStore.save(cleaned) }
+        catch { message = "Não foi possível salvar a chave: \(error.localizedDescription)"; return }
         apiToken = cleaned.isEmpty ? nil : cleaned
         hasToken = apiToken != nil
         needsSubscription = false
@@ -193,7 +200,7 @@ struct DashboardView: View {
                     }
                 }
             }
-            Text(model.hasToken ? "Fonte: Ship24 · consultas a cada 3 h" : "Conecte a Ship24 para receber eventos automaticamente")
+            Text(model.hasToken ? "v0.4 · Ship24 · consultas a cada 3 h" : "v0.4 · Configure a chave Ship24 para receber eventos")
                 .font(.system(size: 10)).foregroundStyle(.white.opacity(0.45))
         }
         .padding(16)
@@ -344,7 +351,7 @@ struct SettingsView: View {
             Link("Obter chave da API ↗", destination: URL(string: "https://dashboard.ship24.com/integrations/api-keys")!)
                 .font(.caption)
             SecureField(hasToken ? "Chave já configurada" : "Chave de API Ship24", text: $token)
-            Text("A chave fica no Chaves do macOS. O código da encomenda é enviado à Ship24 para consulta.")
+            Text("Cole aqui a chave que começa com apik_. Ela fica em um arquivo local acessível só pela sua conta do Mac. O código da encomenda é enviado à Ship24 para consulta.")
                 .font(.caption2).foregroundStyle(.secondary)
             HStack {
                 if hasToken { Button("Remover chave", role: .destructive) { onSave("") } }

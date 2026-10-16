@@ -16,6 +16,18 @@ precondition(reloaded.parcels == [parcel])
 try store.remove(id: parcel.id)
 let emptied = try ParcelStore(fileURL: file)
 precondition(emptied.parcels.isEmpty)
+let keyFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("ship24-api-key.txt")
+let keyStore = try APIKeyStore(fileURL: keyFile)
+let initialKey = try keyStore.read()
+precondition(initialKey == nil)
+try keyStore.save("apik_example")
+let savedKey = try keyStore.read()
+precondition(savedKey == "apik_example")
+let attributes = try FileManager.default.attributesOfItem(atPath: keyFile.path)
+precondition((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+try keyStore.save("")
+let removedKey = try keyStore.read()
+precondition(removedKey == nil)
 let sample = """
 {"data":{"trackings":[{"tracker":{"trackerId":"26148317-7502-d3ac-44a9-546d240ac0dd","trackingNumber":"AA123456789BR","courierCode":["correios"]},"shipment":{"statusMilestone":"out_for_delivery","delivery":{"estimatedDeliveryDate":"2026-10-17T18:00:00"}},"events":[{"status":"Saiu para entrega","location":"São Paulo, SP","courierCode":"correios","statusMilestone":"out_for_delivery"}]}]}}
 """

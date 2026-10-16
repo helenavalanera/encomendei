@@ -1,5 +1,4 @@
 import Foundation
-import Security
 import TrackingCore
 
 struct TrackingClient {
@@ -34,33 +33,5 @@ struct TrackingClient {
             throw TrackingError.provider("Erro da Ship24 (\(http.statusCode))")
         }
         return try Ship24Result.parse(data)
-    }
-}
-
-enum TokenStore {
-    private static let service = "br.com.encomendasbar.ship24"
-    private static let account = "api-token"
-
-    static func read() -> String? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service,
-                                    kSecAttrAccount as String: account,
-                                    kSecReturnData as String: true,
-                                    kSecMatchLimit as String: kSecMatchLimitOne]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    static func save(_ value: String) -> Bool {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service,
-                                    kSecAttrAccount as String: account]
-        SecItemDelete(query as CFDictionary)
-        guard !value.isEmpty else { return true }
-        var item = query
-        item[kSecValueData as String] = Data(value.utf8)
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 }
