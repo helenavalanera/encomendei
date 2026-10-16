@@ -25,7 +25,11 @@ struct TrackingClient {
         if !(200..<300).contains(http.statusCode) {
             if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let errors = root["errors"] as? [[String: Any]], let first = errors.first {
-                throw TrackingError.provider(first["message"] as? String ?? "Erro da Ship24 (\(http.statusCode))")
+                let apiMessage = first["message"] as? String ?? "Erro da Ship24 (\(http.statusCode))"
+                if apiMessage.localizedCaseInsensitiveContains("no active subscription") {
+                    throw TrackingError.subscriptionRequired
+                }
+                throw TrackingError.provider(apiMessage)
             }
             throw TrackingError.provider("Erro da Ship24 (\(http.statusCode))")
         }

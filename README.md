@@ -1,13 +1,14 @@
-# EncomendasBar 0.3 — rastreio automático com Ship24
+# EncomendasBar 0.3.1 — rastreio automático com Ship24
 
 Aplicativo para a barra de menus do macOS. O painel compacto tem visual inspirado no [Codenotch](https://github.com/vinzdg/codenotch). Para cadastrar uma encomenda, informe apenas **nome** e **código de rastreio**. Com uma chave Ship24 configurada, o app tenta identificar a transportadora e mostra etapa, último evento, local e previsão, quando esses dados existem.
 
 ## Instalação e uso
 
-1. Extraia o ZIP e abra `EncomendasBar-0.3.app` em um Mac Apple Silicon com macOS 13 ou posterior. Encerre uma versão anterior antes de abrir esta. As encomendas salvas continuam no mesmo arquivo.
-2. Crie uma conta Ship24, ative um plano e obtenha uma chave em [API Keys](https://dashboard.ship24.com/integrations/api-keys). O [plano gratuito](https://help.ship24.com/en/article/ship24-pricing-and-plans-explained-425d9d/) informa até 10 novas encomendas por mês; confira as condições atuais na Ship24.
-3. Na engrenagem do app, cole a chave. Ela é guardada no Chaves do macOS. A chave antiga do 17TRACK não funciona com a Ship24.
-4. Clique em **Adicionar** e informe nome e código. A primeira consulta pode levar até cerca de um minuto. O app volta a consultar a cada três horas enquanto estiver aberto, e você pode atualizar pelo botão ou menu de cada cartão.
+1. Extraia o ZIP e abra `EncomendasBar-0.3.1.app` em um Mac Apple Silicon com macOS 13 ou posterior. Encerre uma versão anterior antes de abrir esta. As encomendas salvas continuam no mesmo arquivo.
+2. Crie uma conta Ship24 e ative em [Assinaturas](https://dashboard.ship24.com/general/subscriptions) o plano gratuito **Tracking API e Webhook, por encomenda**. Ele cobre até 10 novas encomendas por mês. O plano gratuito do painel de encomendas é um produto diferente e não libera estes endpoints. Confira as [condições atuais](https://help.ship24.com/en/article/ship24-pricing-and-plans-explained-425d9d/).
+3. Obtenha uma chave em [API Keys](https://dashboard.ship24.com/integrations/api-keys). A chave sozinha não ativa o plano.
+4. Na engrenagem do app, cole a chave. Ela é guardada no Chaves do macOS. A chave antiga do 17TRACK não funciona com a Ship24.
+5. Clique em **Adicionar** e informe nome e código. A primeira consulta pode levar até cerca de um minuto. O app volta a consultar a cada três horas enquanto estiver aberto, e você pode atualizar pelo botão ou menu de cada cartão.
 
 Sem chave, o app guarda os códigos e mostra um link para o portal dos Correios quando reconhece seu formato, mas não obtém eventos, local ou previsão automaticamente. O código pode identificar a transportadora; **não garante identificar a loja** (Amazon, Mercado Livre, Shopee etc.). Alguns códigos são ambíguos ou exigem dados como CEP, país ou transportadora; nesses casos, a Ship24 pode não encontrar o pedido só com o código. O app mostra a mensagem de erro recebida, sem inventar um status.
 

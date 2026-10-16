@@ -6,6 +6,7 @@ import TrackingCore
 final class AppModel: ObservableObject {
     @Published private(set) var parcels: [Parcel] = []
     @Published var message: String?
+    @Published var needsSubscription = false
     @Published var loading: Set<UUID> = []
     @Published var hasToken: Bool = TokenStore.read() != nil
     private let store: ParcelStore
@@ -44,6 +45,7 @@ final class AppModel: ObservableObject {
         let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard TokenStore.save(cleaned) else { message = "Não foi possível salvar a chave no Chaves do macOS."; return }
         hasToken = TokenStore.read() != nil
+        needsSubscription = false
         if !cleaned.isEmpty && cleaned != previous {
             for var parcel in parcels { parcel.ship24TrackerId = nil; save(parcel) }
         }
@@ -78,6 +80,7 @@ final class AppModel: ObservableObject {
                 current.lastCheckedAt = .now
                 current.updatedAt = .now
                 current.lookupMessage = result.statusMessage
+                needsSubscription = false
                 save(current)
             } catch {
                 guard TokenStore.read() == token else { loading.remove(id); return }
@@ -85,6 +88,10 @@ final class AppModel: ObservableObject {
                 current.lookupMessage = error.localizedDescription
                 current.lastCheckedAt = .now
                 save(current)
+                if case TrackingError.subscriptionRequired = error {
+                    needsSubscription = true
+                    message = "Falta ativar o plano Ship24 para esta API."
+                }
             }
             loading.remove(id)
         }
@@ -166,6 +173,10 @@ struct DashboardView: View {
             if let message = model.message {
                 Text(message).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(3)
                     .onTapGesture { model.message = nil }
+            }
+            if model.needsSubscription {
+                Link("Ativar plano gratuito da API Ship24 ↗", destination: URL(string: "https://dashboard.ship24.com/general/subscriptions")!)
+                    .font(.system(size: 11, weight: .semibold))
             }
             ScrollView {
                 LazyVStack(spacing: 9) {
@@ -258,7 +269,7 @@ struct ParcelCard: View {
                 if !parcel.lastEvent.isEmpty { Text(parcel.lastEvent).font(.system(size: 11)).foregroundStyle(.white.opacity(0.82)).lineLimit(2) }
                 if !parcel.location.isEmpty { Label(parcel.location, systemImage: "mappin").font(.system(size: 10)).foregroundStyle(.white.opacity(0.55)) }
                 Text(loading ? "Consultando…" : (parcel.lookupMessage ?? "Aguardando consulta"))
-                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4)).lineLimit(2)
+                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4)).lineLimit(3)
                 Text(parcel.trackingCode).font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.35))
             }
         }
@@ -322,9 +333,11 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Fonte de rastreio").font(.title2.bold())
-            Text("A Ship24 acompanha cada código e tenta identificar a transportadora. O plano gratuito cobre até 10 novas encomendas por mês; algumas transportadoras podem exigir dados extras.")
+            Text("Ative o plano gratuito Tracking API e Webhook (por encomenda), com até 10 novas encomendas por mês. A chave sozinha não ativa o plano. Algumas transportadoras podem exigir dados extras.")
                 .font(.caption).foregroundStyle(.secondary)
-            Link("Criar conta e obter chave na Ship24 ↗", destination: URL(string: "https://dashboard.ship24.com/")!)
+            Link("Ativar plano na Ship24 ↗", destination: URL(string: "https://dashboard.ship24.com/general/subscriptions")!)
+                .font(.caption)
+            Link("Obter chave da API ↗", destination: URL(string: "https://dashboard.ship24.com/integrations/api-keys")!)
                 .font(.caption)
             SecureField(hasToken ? "Chave já configurada" : "Chave de API Ship24", text: $token)
             Text("A chave fica no Chaves do macOS. O código da encomenda é enviado à Ship24 para consulta.")
