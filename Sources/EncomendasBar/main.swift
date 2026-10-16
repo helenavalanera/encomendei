@@ -8,12 +8,15 @@ final class AppModel: ObservableObject {
     @Published var message: String?
     @Published var needsSubscription = false
     @Published var loading: Set<UUID> = []
-    @Published var hasToken: Bool = TokenStore.read() != nil
+    @Published private(set) var hasToken = false
     private let store: ParcelStore
+    private var apiToken: String?
 
     init() throws {
         store = try ParcelStore()
         parcels = store.parcels
+        apiToken = TokenStore.read()
+        hasToken = apiToken != nil
     }
 
     func add(title: String, code: String) {
@@ -41,10 +44,11 @@ final class AppModel: ObservableObject {
     }
 
     func setToken(_ token: String) {
-        let previous = TokenStore.read()
+        let previous = apiToken
         let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard TokenStore.save(cleaned) else { message = "Não foi possível salvar a chave no Chaves do macOS."; return }
-        hasToken = TokenStore.read() != nil
+        apiToken = cleaned.isEmpty ? nil : cleaned
+        hasToken = apiToken != nil
         needsSubscription = false
         if !cleaned.isEmpty && cleaned != previous {
             for var parcel in parcels { parcel.ship24TrackerId = nil; save(parcel) }
@@ -64,12 +68,12 @@ final class AppModel: ObservableObject {
 
     func refresh(_ id: UUID) {
         guard hasToken, !loading.contains(id), let parcel = parcels.first(where: { $0.id == id }),
-              let token = TokenStore.read() else { return }
+              let token = apiToken else { return }
         loading.insert(id)
         Task {
             do {
                 let result = try await TrackingClient.fetch(code: parcel.trackingCode, trackerId: parcel.ship24TrackerId, token: token)
-                guard TokenStore.read() == token else { loading.remove(id); return }
+                guard apiToken == token else { loading.remove(id); return }
                 guard var current = parcels.first(where: { $0.id == id }), current.trackingCode == parcel.trackingCode else { loading.remove(id); return }
                 current.carrier = result.carrier ?? current.carrier
                 current.ship24TrackerId = result.trackerId
@@ -83,7 +87,7 @@ final class AppModel: ObservableObject {
                 needsSubscription = false
                 save(current)
             } catch {
-                guard TokenStore.read() == token else { loading.remove(id); return }
+                guard apiToken == token else { loading.remove(id); return }
                 guard var current = parcels.first(where: { $0.id == id }) else { loading.remove(id); return }
                 current.lookupMessage = error.localizedDescription
                 current.lastCheckedAt = .now
