@@ -17,3 +17,13 @@ try store.remove(id: parcel.id)
 let emptied = try ParcelStore(fileURL: file)
 precondition(emptied.parcels.isEmpty)
 print("Verificações concluídas.")
+
+let sample = """
+{"code":0,"data":{"accepted":[{"number":"AA123456789BR","carrier":190012,"track_info":{"latest_status":{"status":"OutForDelivery"},"latest_event":{"description":"Saiu para entrega","location":"São Paulo, SP"},"time_metrics":{"estimated_delivery_date":{"to":"2026-10-17T18:00:00Z"}},"tracking":{"providers":[{"provider":{"name":"Correios"}}]}}}],"rejected":[]}}
+"""
+let result = try TrackingResult.parse17Track(Data(sample.utf8))
+precondition(result.carrier == "Correios")
+precondition(result.phase == .outForDelivery)
+precondition(result.lastEvent == "Saiu para entrega")
+precondition(result.location == "São Paulo, SP")
+precondition(result.estimatedDelivery != nil)
