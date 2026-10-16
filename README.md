@@ -1,4 +1,6 @@
-# EncomendasBar
+# Encomendei
+
+> Rastreio de encomendas na barra de menus do Mac. O projeto se chamava EncomendasBar.
 
 Um app pequeno para a **barra de menus do Mac** que mostra, num só lugar, onde estão as suas encomendas.
 
@@ -46,6 +48,8 @@ O código está dividido em três partes:
 swift build -c release --product EncomendasBar
 ```
 
+O nome público do projeto agora é Encomendei, mas o código mantém os nomes internos de antes (pacote, módulos, executável `EncomendasBar` e a pasta de dados). Por isso os comandos e caminhos desta página ainda usam `EncomendasBar`.
+
 Para rodar as verificações:
 
 ```sh
@@ -56,7 +60,7 @@ O executável precisa ser empacotado como `.app`. Inclua `Assets/MenuBarIcon.png
 
 ## Convite: Windows, Linux e outros sistemas
 
-Hoje o EncomendasBar existe só para macOS, porque a interface usa SwiftUI e AppKit. Mas a ideia é simples e serve em qualquer sistema: um ícone na bandeja que mostra suas encomendas.
+Hoje o Encomendei existe só para macOS, porque a interface usa SwiftUI e AppKit. Mas a ideia é simples e serve em qualquer sistema: um ícone na bandeja que mostra suas encomendas.
 
 Se você quer levar isso para **Windows, Linux** ou outro sistema, a contribuição é muito bem-vinda. Alguns caminhos possíveis:
 
