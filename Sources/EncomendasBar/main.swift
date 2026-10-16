@@ -1,233 +1,333 @@
 import AppKit
-import Foundation
+import SwiftUI
 import TrackingCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private var statusItem: NSStatusItem!
-    private var store: ParcelStore!
+final class AppModel: ObservableObject {
+    @Published private(set) var parcels: [Parcel] = []
+    @Published var message: String?
+    @Published var loading: Set<UUID> = []
+    @Published var hasToken: Bool = TokenStore.read() != nil
+    private let store: ParcelStore
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
-        do { store = try ParcelStore() }
-        catch { showError("Não foi possível abrir as encomendas salvas: \(error.localizedDescription)"); NSApp.terminate(nil); return }
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "shippingbox", accessibilityDescription: "Encomendas")
-        statusItem.button?.toolTip = "Encomendas"
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
+    init() throws {
+        store = try ParcelStore()
+        parcels = store.parcels
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let active = store.parcels.filter { $0.phase != .delivered }
-        let heading = NSMenuItem(title: "Encomendas (\(active.count) ativas)", action: nil, keyEquivalent: "")
-        heading.isEnabled = false
-        menu.addItem(heading)
-        menu.addItem(.separator())
+    func add(title: String, code: String) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !name.isEmpty, !number.isEmpty else { message = "Informe nome e código de rastreio."; return }
+        guard !parcels.contains(where: { $0.trackingCode == number }) else { message = "Este código já foi cadastrado."; return }
+        var parcel = Parcel(title: name, carrier: CarrierGuess.from(code: number) ?? "A identificar", trackingCode: number)
+        parcel.lookupMessage = hasToken ? "Aguardando consulta" : "Configure a chave 17TRACK para buscar atualizações"
+        save(parcel)
+        if hasToken { refresh(parcel.id) }
+    }
 
-        if store.parcels.isEmpty {
-            let empty = NSMenuItem(title: "Nenhuma encomenda cadastrada", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-        } else {
-            for parcel in store.parcels.sorted(by: sortParcels) {
-                let item = NSMenuItem(title: "\(parcel.title) · \(parcel.timingDescription())", action: nil, keyEquivalent: "")
-                let detail = NSMenu()
-                addInfo("Origem: \(parcel.carrier)", to: detail)
-                addInfo("Status: \(parcel.phase.rawValue)", to: detail)
-                addInfo("Último evento: \(parcel.lastEvent.isEmpty ? "Não informado" : parcel.lastEvent)", to: detail)
-                addInfo("Local: \(parcel.location.isEmpty ? "Não informado" : parcel.location)", to: detail)
-                if let date = parcel.estimatedDelivery { addInfo("Previsão: \(date.formatted(date: .abbreviated, time: .omitted))", to: detail) }
-                if !parcel.trackingCode.isEmpty { addInfo("Código: \(parcel.trackingCode)", to: detail) }
-                addInfo("Atualizado manualmente: \(parcel.updatedAt.formatted(date: .abbreviated, time: .shortened))", to: detail)
-                if let url = parcel.trackingURL ?? (parcel.carrier.localizedCaseInsensitiveContains("Correios") ? TrackingLink.correiosURL(for: parcel.trackingCode) : nil) {
-                    detail.addItem(.separator())
-                    let open = NSMenuItem(title: "Abrir rastreio", action: #selector(openTracking(_:)), keyEquivalent: "")
-                    open.target = self
-                    open.representedObject = url
-                    detail.addItem(open)
-                }
-                detail.addItem(.separator())
-                let edit = NSMenuItem(title: "Editar…", action: #selector(editParcel(_:)), keyEquivalent: "")
-                edit.target = self
-                edit.representedObject = parcel.id.uuidString
-                detail.addItem(edit)
-                let remove = NSMenuItem(title: "Excluir…", action: #selector(deleteParcel(_:)), keyEquivalent: "")
-                remove.target = self
-                remove.representedObject = parcel.id.uuidString
-                detail.addItem(remove)
-                item.submenu = detail
-                menu.addItem(item)
+    func rename(_ id: UUID, to title: String) {
+        guard var parcel = parcels.first(where: { $0.id == id }) else { return }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        parcel.title = name
+        save(parcel)
+    }
+
+    func remove(_ id: UUID) {
+        do { try store.remove(id: id); parcels = store.parcels }
+        catch { message = error.localizedDescription }
+    }
+
+    func setToken(_ token: String) {
+        guard TokenStore.save(token.trimmingCharacters(in: .whitespacesAndNewlines)) else { message = "Não foi possível salvar a chave no Chaves do macOS."; return }
+        hasToken = TokenStore.read() != nil
+        message = hasToken ? "Chave salva. Consultando as encomendas…" : "Chave removida."
+        if hasToken { refreshAll(force: true) }
+    }
+
+    func refreshAll(force: Bool = false) {
+        guard hasToken else { return }
+        for parcel in parcels where !parcel.trackingCode.isEmpty && parcel.phase != .delivered {
+            if force || parcel.lastCheckedAt == nil || Date().timeIntervalSince(parcel.lastCheckedAt!) > 10_800 {
+                refresh(parcel.id)
             }
         }
-        menu.addItem(.separator())
-        let add = NSMenuItem(title: "Adicionar encomenda…", action: #selector(addParcel), keyEquivalent: "n")
-        add.target = self
-        menu.addItem(add)
-        let quit = NSMenuItem(title: "Sair", action: #selector(quit), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
     }
 
-    private func sortParcels(_ a: Parcel, _ b: Parcel) -> Bool {
-        if a.phase == .delivered && b.phase != .delivered { return false }
-        if b.phase == .delivered && a.phase != .delivered { return true }
-        switch (a.estimatedDelivery, b.estimatedDelivery) {
-        case let (x?, y?): return x < y
-        case (.some, .none): return true
-        case (.none, .some): return false
-        default: return a.title.localizedStandardCompare(b.title) == .orderedAscending
+    func refresh(_ id: UUID) {
+        guard hasToken, !loading.contains(id), let parcel = parcels.first(where: { $0.id == id }),
+              let token = TokenStore.read() else { return }
+        loading.insert(id)
+        Task {
+            do {
+                let result = try await TrackingClient.fetch(code: parcel.trackingCode, token: token)
+                guard var current = parcels.first(where: { $0.id == id }), current.trackingCode == parcel.trackingCode else { loading.remove(id); return }
+                current.carrier = result.carrier ?? current.carrier
+                current.carrierCode = result.carrierCode
+                current.phase = result.phase
+                current.lastEvent = result.lastEvent ?? ""
+                current.location = result.location ?? ""
+                current.estimatedDelivery = result.estimatedDelivery
+                current.lastCheckedAt = .now
+                current.updatedAt = .now
+                current.lookupMessage = result.statusMessage
+                save(current)
+            } catch {
+                guard var current = parcels.first(where: { $0.id == id }) else { loading.remove(id); return }
+                current.lookupMessage = error.localizedDescription
+                current.lastCheckedAt = .now
+                save(current)
+            }
+            loading.remove(id)
         }
     }
 
-    private func addInfo(_ title: String, to menu: NSMenu) {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.isEnabled = false
-        menu.addItem(item)
-    }
-
-    @objc private func openTracking(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        NSWorkspace.shared.open(url)
-    }
-
-    @objc private func addParcel() { presentEditor(existing: nil) }
-
-    @objc private func editParcel(_ sender: NSMenuItem) {
-        guard let string = sender.representedObject as? String, let id = UUID(uuidString: string), let parcel = store.parcels.first(where: { $0.id == id }) else { return }
-        presentEditor(existing: parcel)
-    }
-
-    @objc private func deleteParcel(_ sender: NSMenuItem) {
-        guard let string = sender.representedObject as? String, let id = UUID(uuidString: string), let parcel = store.parcels.first(where: { $0.id == id }) else { return }
-        let alert = NSAlert()
-        alert.messageText = "Excluir \(parcel.title)?"
-        alert.informativeText = "Esta encomenda será removida do aplicativo."
-        alert.addButton(withTitle: "Excluir")
-        alert.addButton(withTitle: "Cancelar")
-        NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn {
-            do { try store.remove(id: id) } catch { showError(error.localizedDescription) }
-        }
-    }
-
-    private func presentEditor(existing: Parcel?) {
-        let form = ParcelForm(existing: existing)
-        let alert = NSAlert()
-        alert.messageText = existing == nil ? "Adicionar encomenda" : "Editar encomenda"
-        alert.informativeText = "Os dados são preenchidos manualmente. Para Correios, o código pode gerar um link de rastreio."
-        alert.accessoryView = form.view
-        alert.addButton(withTitle: "Salvar")
-        alert.addButton(withTitle: "Cancelar")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do { try store.upsert(try form.parcel(existing: existing)) }
-        catch { showError(error.localizedDescription); presentEditor(existing: existing) }
-    }
-
-    private func showError(_ message: String) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Não foi possível salvar"
-        alert.informativeText = message
-        alert.runModal()
-    }
-
-    @objc private func quit() { NSApp.terminate(nil) }
-}
-
-enum FormError: LocalizedError {
-    case missingTitle, invalidURL, invalidDate
-    var errorDescription: String? {
-        switch self {
-        case .missingTitle: "Informe um nome para a encomenda."
-        case .invalidURL: "Informe um link http ou https válido."
-        case .invalidDate: "Use a data no formato AAAA-MM-DD."
-        }
+    private func save(_ parcel: Parcel) {
+        do { try store.upsert(parcel); parcels = store.parcels }
+        catch { message = error.localizedDescription }
     }
 }
 
 @MainActor
-final class ParcelForm {
-    let view: NSView
-    private let title = NSTextField()
-    private let carrier = NSTextField()
-    private let code = NSTextField()
-    private let link = NSTextField()
-    private let phase = NSPopUpButton()
-    private let event = NSTextField()
-    private let location = NSTextField()
-    private let eta = NSTextField()
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem!
+    private var popover: NSPopover!
+    private var model: AppModel!
+    private var timer: Timer?
 
-    init(existing: Parcel?) {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 5
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        func row(_ label: String, _ field: NSView) {
-            let text = NSTextField(labelWithString: label)
-            text.font = .systemFont(ofSize: 11)
-            stack.addArrangedSubview(text)
-            field.widthAnchor.constraint(equalToConstant: 390).isActive = true
-            stack.addArrangedSubview(field)
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        do { model = try AppModel() }
+        catch { NSAlert(error: error).runModal(); NSApp.terminate(nil); return }
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.image = NSImage(systemSymbolName: "shippingbox.fill", accessibilityDescription: "Encomendas")
+        statusItem.button?.toolTip = "Encomendas"
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(togglePopover)
+        popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentSize = NSSize(width: 380, height: 530)
+        popover.contentViewController = NSHostingController(rootView: DashboardView(model: model))
+        timer = Timer.scheduledTimer(timeInterval: 10_800, target: self, selector: #selector(refreshTimer), userInfo: nil, repeats: true)
+        model.refreshAll()
+    }
+
+    @objc private func togglePopover() {
+        guard let button = statusItem.button else { return }
+        if popover.isShown { popover.performClose(nil) }
+        else { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY); model.refreshAll() }
+    }
+
+    @objc private func refreshTimer() { model.refreshAll() }
+}
+
+struct DashboardView: View {
+    @ObservedObject var model: AppModel
+    @State private var showingAdd = false
+    @State private var showingSettings = false
+    private let panel = Color(red: 0.08, green: 0.09, blue: 0.11)
+    private let secondary = Color(red: 0.14, green: 0.15, blue: 0.18)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("ENCOMENDAS").font(.system(size: 10, weight: .bold, design: .rounded)).tracking(2).foregroundStyle(.white.opacity(0.52))
+                    Text("No caminho").font(.system(size: 23, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                }
+                Spacer()
+                Text("\(model.parcels.filter { $0.phase != .delivered }.count)")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().stroke(.white.opacity(0.28), lineWidth: 3))
+            }
+            HStack(spacing: 8) {
+                Button { showingAdd = true } label: { Label("Adicionar", systemImage: "plus") }
+                    .buttonStyle(PillButtonStyle(tint: .white, foreground: panel))
+                Button { model.refreshAll(force: true) } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(PillButtonStyle(tint: secondary, foreground: .white))
+                    .help("Consultar agora; pode consumir créditos da API")
+                Button { showingSettings = true } label: { Image(systemName: "gearshape") }
+                    .buttonStyle(PillButtonStyle(tint: secondary, foreground: .white))
+                    .help("Configurar rastreio")
+                Spacer()
+                Button("Sair") { NSApp.terminate(nil) }
+                    .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+            }
+            if let message = model.message {
+                Text(message).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(3)
+                    .onTapGesture { model.message = nil }
+            }
+            ScrollView {
+                LazyVStack(spacing: 9) {
+                    if model.parcels.isEmpty {
+                        EmptyViewCard(hasToken: model.hasToken)
+                    } else {
+                        ForEach(model.parcels.sorted(by: parcelSort)) { parcel in
+                            ParcelCard(parcel: parcel, loading: model.loading.contains(parcel.id), onRefresh: { model.refresh(parcel.id) }, onRemove: { model.remove(parcel.id) }, onRename: { model.rename(parcel.id, to: $0) })
+                        }
+                    }
+                }
+            }
+            Text(model.hasToken ? "Fonte: 17TRACK · consultas a cada 3 h" : "Conecte o 17TRACK para receber eventos automaticamente")
+                .font(.system(size: 10)).foregroundStyle(.white.opacity(0.45))
         }
-        title.stringValue = existing?.title ?? ""
-        title.placeholderString = "Ex.: Fones de ouvido"
-        carrier.stringValue = existing?.carrier ?? ""
-        carrier.placeholderString = "Amazon, Mercado Livre, Anjun…"
-        code.stringValue = existing?.trackingCode ?? ""
-        code.placeholderString = "Opcional"
-        link.stringValue = existing?.trackingURL?.absoluteString ?? ""
-        link.placeholderString = "https://… (opcional)"
-        phase.addItems(withTitles: DeliveryPhase.allCases.map(\.rawValue))
-        phase.selectItem(withTitle: existing?.phase.rawValue ?? DeliveryPhase.awaiting.rawValue)
-        event.stringValue = existing?.lastEvent ?? ""
-        event.placeholderString = "Ex.: Chegou ao centro de distribuição"
-        location.stringValue = existing?.location ?? ""
-        location.placeholderString = "Ex.: São Paulo, SP"
-        eta.stringValue = existing?.estimatedDelivery.map { Self.dateFormatter.string(from: $0) } ?? ""
-        eta.placeholderString = "AAAA-MM-DD (opcional)"
-        row("Nome", title)
-        row("Loja ou transportadora", carrier)
-        row("Código de rastreio", code)
-        row("Link de rastreio", link)
-        row("Status", phase)
-        row("Último evento", event)
-        row("Local do último evento", location)
-        row("Previsão de entrega", eta)
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 390, height: 470))
-        container.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: container.topAnchor),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor)
-        ])
-        view = container
+        .padding(16)
+        .frame(width: 380, height: 530)
+        .background(panel)
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $showingAdd) { AddParcelView { name, code in model.add(title: name, code: code); showingAdd = false } }
+        .sheet(isPresented: $showingSettings) { SettingsView(hasToken: model.hasToken) { model.setToken($0); showingSettings = false } }
     }
 
-    func parcel(existing: Parcel?) throws -> Parcel {
-        let name = title.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw FormError.missingTitle }
-        let rawURL = link.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let url = rawURL.isEmpty ? nil : TrackingLink.validated(rawURL)
-        if !rawURL.isEmpty && url == nil { throw FormError.invalidURL }
-        let rawDate = eta.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let date = rawDate.isEmpty ? nil : Self.dateFormatter.date(from: rawDate)
-        if !rawDate.isEmpty && date == nil { throw FormError.invalidDate }
-        return Parcel(id: existing?.id ?? UUID(), title: name, carrier: carrier.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), trackingCode: code.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), trackingURL: url, phase: DeliveryPhase(rawValue: phase.titleOfSelectedItem ?? "") ?? .awaiting, lastEvent: event.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), location: location.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), estimatedDelivery: date, updatedAt: .now)
+    private func parcelSort(_ a: Parcel, _ b: Parcel) -> Bool {
+        if a.phase == .delivered { return false }
+        if b.phase == .delivered { return true }
+        return (a.estimatedDelivery ?? .distantFuture) < (b.estimatedDelivery ?? .distantFuture)
+    }
+}
+
+struct PillButtonStyle: ButtonStyle {
+    let tint: Color
+    let foreground: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(foreground).padding(.horizontal, 12).frame(height: 29)
+            .background(Capsule().fill(tint.opacity(configuration.isPressed ? 0.7 : 1)))
+    }
+}
+
+struct EmptyViewCard: View {
+    let hasToken: Bool
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "shippingbox").font(.system(size: 28)).foregroundStyle(.white.opacity(0.55))
+            Text("Nenhuma encomenda ainda").font(.headline).foregroundStyle(.white)
+            Text("Adicione só o nome e o código. \(hasToken ? "A consulta começa em seguida." : "Depois, configure a fonte de rastreio.")")
+                .font(.caption).foregroundStyle(.white.opacity(0.55)).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity).padding(28)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.06)))
+    }
+}
+
+struct ParcelCard: View {
+    let parcel: Parcel
+    let loading: Bool
+    let onRefresh: () -> Void
+    let onRemove: () -> Void
+    let onRename: (String) -> Void
+    @State private var showingRename = false
+    @State private var showingDelete = false
+    @State private var name = ""
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                Circle().stroke(.white.opacity(0.12), lineWidth: 4)
+                Circle().trim(from: 0, to: progress).stroke(accent, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
+                Image(systemName: parcel.phase == .delivered ? "checkmark" : "shippingbox.fill").font(.system(size: 13)).foregroundStyle(accent)
+            }.frame(width: 35, height: 35)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(parcel.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Spacer()
+                    Menu {
+                        Button("Renomear…") { name = parcel.title; showingRename = true }
+                        Button("Consultar agora", action: onRefresh)
+                        if let url = parcel.trackingURL ?? TrackingLink.correiosURL(for: parcel.trackingCode) {
+                            Button("Abrir rastreio") { NSWorkspace.shared.open(url) }
+                        }
+                        Divider()
+                        Button("Excluir…", role: .destructive) { showingDelete = true }
+                    } label: { Image(systemName: "ellipsis").foregroundStyle(.white.opacity(0.55)) }.menuStyle(.borderlessButton).frame(width: 24)
+                }
+                Text("\(parcel.phase.rawValue) · \(parcel.timingDescription())")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
+                Text(parcel.carrier.isEmpty ? "Transportadora a identificar" : parcel.carrier)
+                    .font(.system(size: 11)).foregroundStyle(.white.opacity(0.62))
+                if !parcel.lastEvent.isEmpty { Text(parcel.lastEvent).font(.system(size: 11)).foregroundStyle(.white.opacity(0.82)).lineLimit(2) }
+                if !parcel.location.isEmpty { Label(parcel.location, systemImage: "mappin").font(.system(size: 10)).foregroundStyle(.white.opacity(0.55)) }
+                Text(loading ? "Consultando…" : (parcel.lookupMessage ?? "Aguardando consulta"))
+                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4)).lineLimit(2)
+                Text(parcel.trackingCode).font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.35))
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 15).fill(Color.white.opacity(0.07)))
+        .alert("Renomear encomenda", isPresented: $showingRename) {
+            TextField("Nome", text: $name)
+            Button("Salvar") { onRename(name) }
+            Button("Cancelar", role: .cancel) { }
+        }
+        .confirmationDialog("Excluir esta encomenda?", isPresented: $showingDelete) {
+            Button("Excluir", role: .destructive, action: onRemove)
+        }
     }
 
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.isLenient = false
-        return formatter
-    }()
+    private var accent: Color {
+        switch parcel.phase {
+        case .delivered: .green
+        case .outForDelivery: .mint
+        case .attention: .orange
+        case .inTransit: .cyan
+        case .awaiting: .gray
+        }
+    }
+    private var progress: CGFloat {
+        switch parcel.phase {
+        case .awaiting: 0.18
+        case .inTransit: 0.55
+        case .outForDelivery: 0.85
+        case .delivered: 1
+        case .attention: 0.55
+        }
+    }
+}
+
+struct AddParcelView: View {
+    let onSave: (String, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var code = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Nova encomenda").font(.title2.bold())
+            Text("Só precisamos do nome e do código. A transportadora e os eventos serão buscados quando a fonte estiver conectada.")
+                .font(.caption).foregroundStyle(.secondary)
+            TextField("Nome da encomenda", text: $name)
+            TextField("Código de rastreio", text: $code)
+            HStack { Button("Cancelar") { dismiss() }; Spacer(); Button("Adicionar") { onSave(name, code) }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+        }.padding(20).frame(width: 340)
+    }
+}
+
+struct SettingsView: View {
+    let hasToken: Bool
+    let onSave: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var token = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Fonte de rastreio").font(.title2.bold())
+            Text("17TRACK consulta eventos e tenta identificar a transportadora pelo código. A API exige uma chave própria e pode consumir créditos. Algumas transportadoras ainda exigem dados extras.")
+                .font(.caption).foregroundStyle(.secondary)
+            Link("Criar conta e obter chave no 17TRACK ↗", destination: URL(string: "https://api.17track.net/en")!)
+                .font(.caption)
+            SecureField(hasToken ? "Chave já configurada" : "Chave de API 17TRACK", text: $token)
+            Text("A chave fica no Chaves do macOS. O código da encomenda é enviado ao 17TRACK para consulta.")
+                .font(.caption2).foregroundStyle(.secondary)
+            HStack {
+                if hasToken { Button("Remover chave", role: .destructive) { onSave("") } }
+                Spacer()
+                Button("Cancelar") { dismiss() }
+                Button("Salvar") { onSave(token) }.disabled(token.isEmpty)
+            }
+        }.padding(20).frame(width: 370)
+    }
 }
 
 let app = NSApplication.shared

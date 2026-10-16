@@ -1,50 +1,28 @@
-# EncomendasBar — MVP 0.1
+# EncomendasBar 0.2 — versão compacta
 
-Aplicativo local de barra de menus para macOS 13 ou superior. Clique no ícone de caixa na barra para ver as encomendas ativas, o status, o último evento, o local registrado e a previsão. Cada encomenda tem um submenu com detalhes, edição, exclusão e link de rastreio. Para códigos no padrão dos Correios, o app monta um link para o portal oficial.
+## O que mudou
 
-## Como usar
+O clique no ícone de caixa na barra de menus abre um painel escuro e compacto, inspirado na linguagem visual do [Codenotch](https://github.com/vinzdg/codenotch). Cada encomenda aparece em um cartão com um anel de **etapa** (não representa distância ou porcentagem real), status, previsão, transportadora identificada, último evento e local. A tela de cadastro pede apenas **nome** e **código de rastreio**.
 
-1. Abra `EncomendasBar.app`. O ícone de caixa aparecerá na barra de menus. O aplicativo não abre janela no Dock.
-2. Escolha **Adicionar encomenda…** e informe nome, loja ou transportadora, status e, se houver, código, link, último evento, local e data prevista.
-3. Abra o submenu de cada encomenda para consultar ou editar os detalhes. **Sair** encerra o app.
+## Para usar
 
-Os registros ficam em `~/Library/Application Support/EncomendasBar/encomendas.json`. Eles permanecem neste Mac e não são sincronizados. O app não solicita credenciais e não consulta automaticamente lojas ou transportadoras. O campo de local corresponde ao último evento que você digitou; não é localização em tempo real. “Prevista para hoje/amanhã/em N dias” usa a data informada por você, não a distância física da encomenda.
+1. Abra `EncomendasBar-0.2.app` em um Mac Apple Silicon com macOS 13 ou mais recente. Se estiver usando a versão 0.1, encerre-a antes. As encomendas já salvas são preservadas.
+2. No painel, clique em **Adicionar** e informe nome e código.
+3. Para receber dados automaticamente, abra a engrenagem, obtenha uma chave de API em [17TRACK API](https://api.17track.net/en) e cole-a uma vez. A chave fica no Chaves do macOS. O app enviará os códigos cadastrados ao 17TRACK para consulta.
+4. O app consulta após adicionar, ao abrir quando os dados têm mais de três horas e a cada três horas enquanto estiver aberto. O botão de atualização força nova consulta e pode consumir créditos da API.
 
-O pacote foi compilado para Apple Silicon e assinado localmente, sem notarização da Apple. Se o macOS bloquear a primeira abertura, use **Abrir** pelo menu de contexto no Finder. Para instalar de modo permanente, mova o app para Aplicativos; para iniciar com o Mac, adicione-o em **Ajustes do Sistema → Geral → Itens de Início**.
+Sem a chave, o app ainda guarda as encomendas e reconhece o formato de código dos Correios, mas **não recebe eventos, local nem previsão automaticamente**. O submenu do cartão abre o portal oficial dos Correios para códigos brasileiros compatíveis. O 17TRACK pode não identificar códigos ambíguos e algumas transportadoras exigem dados adicionais, como CEP ou telefone; esses casos aparecem como erro de consulta. O código de rastreio normalmente identifica a transportadora, mas não necessariamente a loja onde a compra foi feita.
 
-## Escopo do MVP
+A [documentação oficial do 17TRACK](https://api.17track.net/en/doc) descreve a consulta `/track/v2.4/getRealTimeTrackInfo`, a detecção automática da transportadora, os campos retornados e o consumo de cotas. O [guia oficial](https://help.17track.net/hc/en-us/articles/37468614764569-What-to-do-if-the-carrier-for-a-tracking-number-is-unknown) alerta que a identificação é menos confiável para códigos apenas numéricos.
 
-- Cadastro, edição e exclusão de várias encomendas de qualquer loja ou transportadora.
-- Resumo compacto no menu, com entregas ativas primeiro e ordenação pela previsão.
-- Status, último evento, local, previsão e data da atualização manual.
-- Link de rastreio fornecido pelo usuário; link dos Correios gerado para código brasileiro válido.
-- Persistência local em JSON, sem conta, servidor ou dependências externas.
+## Privacidade e dados
 
-## Integrações: situação verificada em outubro de 2026
+Os dados das encomendas ficam em `~/Library/Application Support/EncomendasBar/encomendas.json`. A chave da API fica no Chaves do macOS, separada do JSON. Os códigos são transmitidos ao 17TRACK apenas quando a chave estiver configurada. Não há conta própria, telemetria nem servidor do app.
 
-| Serviço | Documentação oficial localizada | Decisão para este MVP |
-| --- | --- | --- |
-| Correios | A [API Rastro](https://www.correios.com.br/atendimento/developers/) existe, mas o acesso exige credenciais e a consulta é restrita a objetos vinculados ao contrato do remetente. Há [portal público de rastreamento](https://rastreamento.correios.com.br/app/index.php). | Link para o portal; sem consulta automática. |
-| Mercado Livre | A [API de envios](https://developers.mercadolivre.com.br/pt_br/gerenciamento-de-vendas) usa token de acesso e contexto de pedidos/envios da conta autorizada. | Cadastro e link manuais. |
-| Amazon | A [Shipping API](https://developer-docs.shipping.amazon.com/apis/docs/tutorial-track-a-shipment) atende remessas criadas no programa Amazon Shipping, com autorização de parceiro/vendedor; não é uma API geral de compras pessoais. | Cadastro e link manuais. |
-| Shopee | Há plataforma oficial para parceiros/vendedores, mas não foi verificado um endpoint público autorizado para consultar compras pessoais brasileiras. | Cadastro e link manuais. |
-| Anjun e Xing | Não foi verificada uma API oficial pública adequada a este caso. | Cadastro e link manuais. |
-| Outros | Dependem de documentação e credenciais próprias. | Cadastro e link manuais. |
+## Limites desta versão
 
-A API do Mercado Livre deve ser revisitada antes de implementar um conector: sua documentação informa uma mudança de formato da resposta de envios em setembro de 2026.
+O painel foi compilado, mas não foi inspecionado visualmente neste ambiente porque a permissão de automação da interface do macOS não estava disponível. O parser foi verificado com uma amostra no formato documentado pelo 17TRACK; uma consulta real não foi executada sem a chave da sua conta. O app usa assinatura local, sem notarização da Apple. Se o macOS bloquear a abertura inicial, use **Abrir** no menu de contexto do Finder.
 
-## Evolução proposta
+## Código-fonte
 
-O núcleo `TrackingCore` usa apenas Foundation e concentra modelo, cálculo de prazo, validação de links e armazenamento. A interface de menu fica separada em `EncomendasBar` com AppKit. O próximo passo para sincronização autorizada é definir um protocolo de provedores que normalize eventos (`status`, `descrição`, `local`, `horário`, `previsão`), implementar OAuth/credenciais por provedor elegível e obter consentimento explícito do usuário. Um futuro app Windows pode reaproveitar o modelo e as regras de domínio, mas precisará de interface e armazenamento próprios; o código Swift atual não é binário multiplataforma.
-
-## Código-fonte e verificação
-
-O diretório `EncomendasBar-source` contém o pacote Swift. Em um Mac com ferramentas de desenvolvimento compatíveis:
-
-```sh
-cd EncomendasBar-source
-swift build -c release --product EncomendasBar
-swift run CoreCheck
-```
-
-A verificação `CoreCheck` cobre persistência, cálculo da previsão e validação dos links. A compilação do executável e essas verificações foram concluídas neste Mac. A interface visual não foi automatizada.
+O pacote `EncomendasBar-0.2-source` mantém o núcleo (`TrackingCore`) separado da interface macOS. Para compilar: `swift build -c release --product EncomendasBar`. Para verificar armazenamento e o parser: `swift run CoreCheck`. Uma versão Windows precisará de interface e armazenamento próprios; o modelo de dados e o contrato de rastreio servem de referência.
