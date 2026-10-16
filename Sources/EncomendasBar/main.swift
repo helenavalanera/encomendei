@@ -327,7 +327,7 @@ struct DashboardView: View {
                     }
                 }
             }
-            Text(model.hasToken ? "v0.7.2 · 17TRACK · consultas a cada 3 h" : "v0.7.2 · Configure a chave 17TRACK para receber eventos")
+            Text(model.hasToken ? "v0.7.3 · 17TRACK · consultas a cada 3 h" : "v0.7.3 · Configure a chave 17TRACK para receber eventos")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
         }
         .padding(16)
