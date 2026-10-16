@@ -6,7 +6,6 @@ import TrackingCore
 final class AppModel: ObservableObject {
     @Published private(set) var parcels: [Parcel] = []
     @Published var message: String?
-    @Published var needsSubscription = false
     @Published var loading: Set<UUID> = []
     @Published private(set) var hasToken = false
     private let store: ParcelStore
@@ -27,7 +26,7 @@ final class AppModel: ObservableObject {
         guard !name.isEmpty, !number.isEmpty else { message = "Informe nome e código de rastreio."; return }
         guard !parcels.contains(where: { $0.trackingCode == number }) else { message = "Este código já foi cadastrado."; return }
         var parcel = Parcel(title: name, carrier: CarrierGuess.from(code: number) ?? "A identificar", trackingCode: number)
-        parcel.lookupMessage = hasToken ? "Aguardando consulta" : "Configure a chave Ship24 para buscar atualizações"
+        parcel.lookupMessage = hasToken ? "Aguardando consulta" : "Configure a chave 17TRACK para buscar atualizações"
         save(parcel)
         if hasToken { refresh(parcel.id) }
     }
@@ -48,17 +47,16 @@ final class AppModel: ObservableObject {
     func setToken(_ token: String) {
         let previous = apiToken
         let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard cleaned.isEmpty || cleaned.hasPrefix("apik_") else {
-            message = "Cole a chave de API Ship24, que começa com apik_. A senha da conta não funciona aqui."
-            return
-        }
         do { try keyStore.save(cleaned) }
         catch { message = "Não foi possível salvar a chave: \(error.localizedDescription)"; return }
         apiToken = cleaned.isEmpty ? nil : cleaned
         hasToken = apiToken != nil
-        needsSubscription = false
         if !cleaned.isEmpty && cleaned != previous {
-            for var parcel in parcels { parcel.ship24TrackerId = nil; save(parcel) }
+            for var parcel in parcels {
+                parcel.seventeenTrackRegistered = nil
+                parcel.carrierCode = nil
+                save(parcel)
+            }
         }
         message = hasToken ? "Chave salva. Consultando as encomendas…" : "Chave removida."
         if hasToken { refreshAll(force: true) }
@@ -67,7 +65,7 @@ final class AppModel: ObservableObject {
     func refreshAll(force: Bool = false) {
         guard hasToken else { return }
         for parcel in parcels where !parcel.trackingCode.isEmpty && parcel.phase != .delivered {
-            if force || parcel.ship24TrackerId == nil || parcel.lastCheckedAt == nil || Date().timeIntervalSince(parcel.lastCheckedAt!) > 10_800 {
+            if force || parcel.seventeenTrackRegistered != true || parcel.lastCheckedAt == nil || Date().timeIntervalSince(parcel.lastCheckedAt!) > 10_800 {
                 refresh(parcel.id)
             }
         }
@@ -79,11 +77,20 @@ final class AppModel: ObservableObject {
         loading.insert(id)
         Task {
             do {
-                let result = try await TrackingClient.fetch(code: parcel.trackingCode, trackerId: parcel.ship24TrackerId, token: token)
+                var carrierCode = parcel.carrierCode
+                if parcel.seventeenTrackRegistered != true {
+                    carrierCode = try await TrackingClient.register(code: parcel.trackingCode, token: token)
+                    guard apiToken == token, var registered = parcels.first(where: { $0.id == id }) else { loading.remove(id); return }
+                    registered.seventeenTrackRegistered = true
+                    registered.carrierCode = carrierCode
+                    registered.lookupMessage = "Registro aceito; aguardando eventos"
+                    save(registered)
+                }
+                let result = try await TrackingClient.fetch(code: parcel.trackingCode, carrierCode: carrierCode, token: token)
                 guard apiToken == token else { loading.remove(id); return }
                 guard var current = parcels.first(where: { $0.id == id }), current.trackingCode == parcel.trackingCode else { loading.remove(id); return }
                 current.carrier = result.carrier ?? current.carrier
-                current.ship24TrackerId = result.trackerId
+                current.carrierCode = result.carrierCode ?? current.carrierCode
                 current.phase = result.phase
                 current.lastEvent = result.lastEvent ?? ""
                 current.location = result.location ?? ""
@@ -91,18 +98,14 @@ final class AppModel: ObservableObject {
                 current.lastCheckedAt = .now
                 current.updatedAt = .now
                 current.lookupMessage = result.statusMessage
-                needsSubscription = false
                 save(current)
             } catch {
                 guard apiToken == token else { loading.remove(id); return }
                 guard var current = parcels.first(where: { $0.id == id }) else { loading.remove(id); return }
                 current.lookupMessage = error.localizedDescription
                 current.lastCheckedAt = .now
+                if case TrackingError.notRegistered = error { current.seventeenTrackRegistered = false }
                 save(current)
-                if case TrackingError.subscriptionRequired = error {
-                    needsSubscription = true
-                    message = "Falta ativar o plano Ship24 para esta API."
-                }
             }
             loading.remove(id)
         }
@@ -185,10 +188,6 @@ struct DashboardView: View {
                 Text(message).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(3)
                     .onTapGesture { model.message = nil }
             }
-            if model.needsSubscription {
-                Link("Ativar plano gratuito da API Ship24 ↗", destination: URL(string: "https://dashboard.ship24.com/general/subscriptions")!)
-                    .font(.system(size: 11, weight: .semibold))
-            }
             ScrollView {
                 LazyVStack(spacing: 9) {
                     if model.parcels.isEmpty {
@@ -200,7 +199,7 @@ struct DashboardView: View {
                     }
                 }
             }
-            Text(model.hasToken ? "v0.4 · Ship24 · consultas a cada 3 h" : "v0.4 · Configure a chave Ship24 para receber eventos")
+            Text(model.hasToken ? "v0.5 · 17TRACK · consultas a cada 3 h" : "v0.5 · Configure a chave 17TRACK para receber eventos")
                 .font(.system(size: 10)).foregroundStyle(.white.opacity(0.45))
         }
         .padding(16)
@@ -344,14 +343,12 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Fonte de rastreio").font(.title2.bold())
-            Text("Ative o plano gratuito Tracking API e Webhook (por encomenda), com até 10 novas encomendas por mês. A chave sozinha não ativa o plano. Algumas transportadoras podem exigir dados extras.")
+            Text("A 17TRACK concede 200 rastreios gratuitos, uma vez, para contas novas. O app registra cada código e depois consulta os eventos sem gastar outra unidade. Alguns códigos exigem dados extras.")
                 .font(.caption).foregroundStyle(.secondary)
-            Link("Ativar plano na Ship24 ↗", destination: URL(string: "https://dashboard.ship24.com/general/subscriptions")!)
+            Link("Criar conta de API e obter chave 17TRACK ↗", destination: URL(string: "https://api.17track.net/")!)
                 .font(.caption)
-            Link("Obter chave da API ↗", destination: URL(string: "https://dashboard.ship24.com/integrations/api-keys")!)
-                .font(.caption)
-            SecureField(hasToken ? "Chave já configurada" : "Chave de API Ship24", text: $token)
-            Text("Cole aqui a chave que começa com apik_. Ela fica em um arquivo local acessível só pela sua conta do Mac. O código da encomenda é enviado à Ship24 para consulta.")
+            SecureField(hasToken ? "Chave já configurada" : "Chave de API 17TRACK", text: $token)
+            Text("Cole aqui a chave da API 17TRACK. Ela fica em um arquivo local da sua conta do Mac. Os códigos são enviados à 17TRACK para consulta.")
                 .font(.caption2).foregroundStyle(.secondary)
             HStack {
                 if hasToken { Button("Remover chave", role: .destructive) { onSave("") } }
