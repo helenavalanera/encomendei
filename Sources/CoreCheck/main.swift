@@ -47,6 +47,9 @@ precondition(CarrierCatalog.featured.count == 30)
 precondition(Set(CarrierCatalog.featured.map(\.code)).count == 30)
 precondition(CarrierCatalog.find(code: 2151)?.name == "Correios Brazil")
 precondition(CarrierCatalog.search("jadlog").first?.code == 101052)
+precondition(CarrierCatalog.search("Shopee Express").first?.code == 101332)
+precondition(CarrierCatalog.externalTracker(for: 101332)?.host == "www.4tracking.net")
+precondition(CarrierCatalog.externalTracker(for: 2151) == nil)
 precondition(CarrierCatalog.featured.allSatisfy { $0.websiteURL != nil })
 precondition(CarrierCatalog.trackingPage(for: "AA123456789BR")?.query?.contains("AA123456789BR") == true)
 let eventWithDate = """
@@ -66,6 +69,11 @@ legacy.removeValue(forKey: "lastEventAt")
 legacy.removeValue(forKey: "selectedCarrierCode")
 let migrated = try JSONDecoder().decode(Parcel.self, from: JSONSerialization.data(withJSONObject: legacy))
 precondition(migrated.lastEventAt == nil && migrated.selectedCarrierCode == nil)
+var renamed = migrated
+renamed.title = "Nome atualizado"
+try store.upsert(renamed)
+let renamedStore = try ParcelStore(fileURL: file)
+precondition(renamedStore.parcels.first?.title == "Nome atualizado")
 let pickup = """
 {"code":0,"data":{"accepted":[{"number":"AA123456789BR","carrier":190012,"track_info":{"latest_status":{"status":"AvailableForPickup"}}}],"rejected":[]}}
 """

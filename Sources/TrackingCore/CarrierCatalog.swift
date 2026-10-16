@@ -29,7 +29,7 @@ public enum CarrierCatalog {
         CarrierInfo(code: 101386, name: "GOLLOG", country: "BR", website: "https://www.gollog.com.br/"),
         CarrierInfo(code: 100727, name: "Americanas Entrega", country: "BR", website: "https://www.directlog.com.br/"),
         CarrierInfo(code: 101117, name: "rastreaê", country: "BR", website: "https://rastreae.com.br/"),
-        CarrierInfo(code: 101332, name: "expresso padrão", country: "BR", website: "https://spx.com.br/en"),
+        CarrierInfo(code: 101332, name: "Shopee Express Brasil (SPX)", country: "BR", website: "https://spx.com.br/en"),
         CarrierInfo(code: 100256, name: "Nobordist", country: "BR", website: "https://www.nobordist.com/"),
         CarrierInfo(code: 100375, name: "Brazil Border", country: "BR", website: "https://bbexp.com.br/"),
         CarrierInfo(code: 100955, name: "SPFLY LOGÍSTICA", country: "BR", website: "https://spflylogistica.com.br/"),
@@ -65,5 +65,10 @@ public enum CarrierCatalog {
         var components = URLComponents(string: "https://www.17track.net/pt")
         components?.queryItems = [URLQueryItem(name: "nums", value: number)]
         return components?.url
+    }
+
+    public static func externalTracker(for carrierCode: Int?) -> URL? {
+        guard carrierCode == 101332 else { return nil }
+        return URL(string: "https://www.4tracking.net/pt/carriers/shopee-express-brazil")
     }
 }

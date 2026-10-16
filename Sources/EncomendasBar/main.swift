@@ -23,6 +23,10 @@ final class AppModel: ObservableObject {
         ).appendingPathComponent("EncomendasBar-17TRACK-0.5-Limpo", isDirectory: true)
         store = try ParcelStore(fileURL: support.appendingPathComponent("encomendas.json"))
         keyStore = try APIKeyStore(fileURL: support.appendingPathComponent("17track-api-key.txt"))
+        for var parcel in store.parcels where parcel.selectedCarrierCode == 101332 && parcel.carrier == "expresso padrão" {
+            parcel.carrier = "Shopee Express Brasil (SPX)"
+            try store.upsert(parcel)
+        }
         parcels = store.parcels
         apiToken = try keyStore.read()
         hasToken = apiToken != nil
@@ -261,35 +265,34 @@ struct DashboardView: View {
     @ObservedObject var model: AppModel
     @State private var showingAdd = false
     @State private var showingSettings = false
-    private let panel = Color(red: 0.10, green: 0.12, blue: 0.17)
-    private let secondary = Color(red: 0.19, green: 0.24, blue: 0.31)
+    private let secondary = Color.primary.opacity(0.10)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("ENCOMENDAS").font(.system(size: 10, weight: .bold, design: .rounded)).tracking(2).foregroundStyle(.white.opacity(0.52))
-                    Text("No caminho").font(.system(size: 23, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    Text("ENCOMENDAS").font(.system(size: 10, weight: .bold, design: .rounded)).tracking(2).foregroundStyle(.secondary)
+                    Text("No caminho").font(.system(size: 23, weight: .bold, design: .rounded)).foregroundStyle(.primary)
                 }
                 Spacer()
                 Text("\(model.parcels.filter { $0.phase != .delivered }.count)")
                     .font(.system(size: 17, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .frame(width: 38, height: 38)
-                    .background(Circle().stroke(.white.opacity(0.28), lineWidth: 3))
+                    .background(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 3))
             }
             HStack(spacing: 8) {
                 Button { showingAdd = true } label: { Label("Adicionar", systemImage: "plus") }
-                    .buttonStyle(PillButtonStyle(tint: .white, foreground: panel))
+                    .buttonStyle(PillButtonStyle(tint: Color(nsColor: .labelColor), foreground: Color(nsColor: .windowBackgroundColor)))
                 Button { model.refreshAll(force: true) } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(PillButtonStyle(tint: secondary, foreground: .white))
+                    .buttonStyle(PillButtonStyle(tint: secondary, foreground: .primary))
                     .help("Consultar encomendas agora")
                 Button { showingSettings = true } label: { Image(systemName: "gearshape") }
-                    .buttonStyle(PillButtonStyle(tint: secondary, foreground: .white))
+                    .buttonStyle(PillButtonStyle(tint: secondary, foreground: .primary))
                     .help("Configurar rastreio")
                 Spacer()
                 Button("Sair") { NSApp.terminate(nil) }
-                    .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                    .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             if let message = model.message {
                 Text(message).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(3)
@@ -306,22 +309,12 @@ struct DashboardView: View {
                     }
                 }
             }
-            Text(model.hasToken ? "v0.6 · 17TRACK · consultas a cada 3 h" : "v0.6 · Configure a chave 17TRACK para receber eventos")
-                .font(.system(size: 10)).foregroundStyle(.white.opacity(0.45))
+            Text(model.hasToken ? "v0.7 · 17TRACK · consultas a cada 3 h" : "v0.7 · Configure a chave 17TRACK para receber eventos")
+                .font(.system(size: 10)).foregroundStyle(.secondary)
         }
         .padding(16)
         .frame(width: 380, height: 530)
-        .background {
-            ZStack {
-                if #available(macOS 26.0, *) {
-                    RoundedRectangle(cornerRadius: 22).fill(.clear).glassEffect()
-                } else {
-                    RoundedRectangle(cornerRadius: 22).fill(.ultraThinMaterial)
-                }
-                LinearGradient(colors: [panel.opacity(0.82), Color.indigo.opacity(0.28), Color.teal.opacity(0.13)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-        }
-        .preferredColorScheme(.dark)
+        .modifier(ControlCenterSurface())
         .sheet(isPresented: $showingAdd) { AddParcelView { name, code, carrier in model.add(title: name, code: code, carrier: carrier); showingAdd = false } }
         .sheet(isPresented: $showingSettings) { SettingsView(hasToken: model.hasToken) { model.setToken($0); showingSettings = false } }
     }
@@ -331,6 +324,28 @@ struct DashboardView: View {
         if b.phase == .delivered { return true }
         return (a.estimatedDelivery ?? .distantFuture) < (b.estimatedDelivery ?? .distantFuture)
     }
+}
+
+private struct ControlCenterSurface: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: .rect(cornerRadius: 22))
+        } else {
+            content.background(PopoverVisualEffect().clipShape(RoundedRectangle(cornerRadius: 22)))
+        }
+    }
+}
+
+private struct PopoverVisualEffect: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) { }
 }
 
 struct PillButtonStyle: ButtonStyle {
@@ -347,13 +362,13 @@ struct EmptyViewCard: View {
     let hasToken: Bool
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: "shippingbox").font(.system(size: 28)).foregroundStyle(.white.opacity(0.55))
-            Text("Nenhuma encomenda ainda").font(.headline).foregroundStyle(.white)
+            Image(systemName: "shippingbox").font(.system(size: 28)).foregroundStyle(.secondary)
+            Text("Nenhuma encomenda ainda").font(.headline).foregroundStyle(.primary)
             Text("Adicione só o nome e o código. \(hasToken ? "A consulta começa em seguida." : "Depois, configure a fonte de rastreio.")")
-                .font(.caption).foregroundStyle(.white.opacity(0.55)).multilineTextAlignment(.center)
+                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity).padding(28)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color.primary.opacity(0.06)))
     }
 }
 
@@ -367,21 +382,24 @@ struct ParcelCard: View {
     @State private var showingRename = false
     @State private var showingCarrier = false
     @State private var showingDelete = false
-    @State private var name = ""
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
-                Circle().stroke(.white.opacity(0.12), lineWidth: 4)
+                Circle().stroke(Color.primary.opacity(0.13), lineWidth: 4)
                 Circle().trim(from: 0, to: progress).stroke(carrierTint, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
                 CarrierIconView(carrier: CarrierCatalog.find(code: parcel.selectedCarrierCode ?? parcel.carrierCode), tint: carrierTint)
             }.frame(width: 35, height: 35)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(parcel.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Text(parcel.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+                        .onTapGesture(count: 2) { showingRename = true }
                     Spacer()
+                    Button { showingRename = true } label: {
+                        Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }.buttonStyle(.plain).help("Renomear encomenda")
                     Menu {
-                        Button("Renomear…") { name = parcel.title; showingRename = true }
+                        Button("Renomear…") { showingRename = true }
                         Button("Alterar transportadora…") { showingCarrier = true }
                         Button("Consultar agora", action: onRefresh)
                         if let url = parcel.trackingURL ?? TrackingLink.correiosURL(for: parcel.trackingCode) {
@@ -390,38 +408,42 @@ struct ParcelCard: View {
                         if let url = CarrierCatalog.trackingPage(for: parcel.trackingCode) {
                             Button("Rastrear na 17TRACK") { NSWorkspace.shared.open(url) }
                         }
+                        if let url = CarrierCatalog.externalTracker(for: parcel.selectedCarrierCode ?? parcel.carrierCode) {
+                            Button("Rastrear na 4Tracking") { NSWorkspace.shared.open(url) }
+                        }
                         Divider()
                         Button("Excluir…", role: .destructive) { showingDelete = true }
-                    } label: { Image(systemName: "ellipsis").foregroundStyle(.white.opacity(0.55)) }.menuStyle(.borderlessButton).frame(width: 24)
+                    } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary) }.menuStyle(.borderlessButton).frame(width: 24)
                 }
                 Text("\(parcel.phase.rawValue) · \(parcel.timingDescription())")
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
                 Text(parcel.carrier.isEmpty ? "Transportadora a identificar" : parcel.carrier)
-                    .font(.system(size: 11)).foregroundStyle(.white.opacity(0.62))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
                 if !parcel.lastEvent.isEmpty {
                     Text(parcel.lastEventAt.map { "Último evento · \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Último evento")
-                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.62))
-                    Text(parcel.lastEvent).font(.system(size: 11)).foregroundStyle(.white.opacity(0.88)).lineLimit(3)
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(parcel.lastEvent).font(.system(size: 11)).foregroundStyle(.primary).lineLimit(3)
                 }
-                if !parcel.location.isEmpty { Label(parcel.location, systemImage: "mappin").font(.system(size: 10)).foregroundStyle(.white.opacity(0.55)) }
+                if !parcel.location.isEmpty { Label(parcel.location, systemImage: "mappin").font(.system(size: 10)).foregroundStyle(.secondary) }
                 if let estimate = parcel.estimatedDelivery {
                     Label("Previsão: \(estimate.formatted(date: .abbreviated, time: .omitted))", systemImage: "calendar")
-                        .font(.system(size: 10)).foregroundStyle(.white.opacity(0.70))
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 if loading || parcel.lookupMessage != "Dados da 17TRACK" {
                     Text(loading ? "Consultando…" : (parcel.lookupMessage ?? "Aguardando consulta"))
-                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4)).lineLimit(3)
+                    .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(3)
                 }
-                Text(parcel.trackingCode).font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.35))
+                Text(parcel.trackingCode).font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 15).fill(Color.white.opacity(0.07)))
-        .alert("Renomear encomenda", isPresented: $showingRename) {
-            TextField("Nome", text: $name)
-            Button("Salvar") { onRename(name) }
-            Button("Cancelar", role: .cancel) { }
+        .background(RoundedRectangle(cornerRadius: 15).fill(Color.primary.opacity(0.07)))
+        .sheet(isPresented: $showingRename) {
+            RenameParcelView(initial: parcel.title) { newName in
+                onRename(newName)
+                showingRename = false
+            }
         }
         .confirmationDialog("Excluir esta encomenda?", isPresented: $showingDelete) {
             Button("Excluir", role: .destructive, action: onRemove)
@@ -553,6 +575,39 @@ struct CarrierSearchPicker: View {
         selection = carrier
         query = carrier.name
         showResults = false
+    }
+}
+
+struct RenameParcelView: View {
+    let onSave: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+
+    init(initial: String, onSave: @escaping (String) -> Void) {
+        _name = State(initialValue: initial)
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Renomear encomenda").font(.title2.bold())
+            TextField("Nome da encomenda", text: $name)
+                .onSubmit(save)
+            HStack {
+                Button("Cancelar") { dismiss() }
+                Spacer()
+                Button("Salvar", action: save)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 340)
+    }
+
+    private func save() {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        onSave(cleaned)
     }
 }
 
