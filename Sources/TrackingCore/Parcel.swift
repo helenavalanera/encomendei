@@ -19,12 +19,14 @@ public struct Parcel: Codable, Identifiable, Equatable, Sendable {
     public var trackingURL: URL?
     public var phase: DeliveryPhase
     public var lastEvent: String
+    public var lastEventAt: Date?
     public var location: String
     public var estimatedDelivery: Date?
     public var updatedAt: Date
     public var lookupMessage: String?
     public var lastCheckedAt: Date?
     public var carrierCode: Int?
+    public var selectedCarrierCode: Int?
     public var ship24TrackerId: String?
     public var seventeenTrackRegistered: Bool?
 
@@ -36,12 +38,14 @@ public struct Parcel: Codable, Identifiable, Equatable, Sendable {
         self.trackingURL = trackingURL
         self.phase = phase
         self.lastEvent = lastEvent
+        self.lastEventAt = nil
         self.location = location
         self.estimatedDelivery = estimatedDelivery
         self.updatedAt = updatedAt
         self.lookupMessage = nil
         self.lastCheckedAt = nil
         self.carrierCode = nil
+        self.selectedCarrierCode = nil
         self.ship24TrackerId = nil
         self.seventeenTrackRegistered = nil
     }
