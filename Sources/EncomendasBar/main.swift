@@ -13,8 +13,14 @@ final class AppModel: ObservableObject {
     private var apiToken: String?
 
     init() throws {
-        store = try ParcelStore()
-        keyStore = try APIKeyStore()
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ).appendingPathComponent("EncomendasBar-17TRACK-0.5-Limpo", isDirectory: true)
+        store = try ParcelStore(fileURL: support.appendingPathComponent("encomendas.json"))
+        keyStore = try APIKeyStore(fileURL: support.appendingPathComponent("17track-api-key.txt"))
         parcels = store.parcels
         apiToken = try keyStore.read()
         hasToken = apiToken != nil
