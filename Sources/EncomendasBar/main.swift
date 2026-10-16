@@ -214,7 +214,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do { model = try AppModel() }
         catch { NSAlert(error: error).runModal(); NSApp.terminate(nil); return }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "shippingbox.fill", accessibilityDescription: "Encomendas")
+        if let iconURL = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"),
+           let icon = NSImage(contentsOf: iconURL) {
+            icon.size = NSSize(width: 24, height: 16)
+            icon.isTemplate = true
+            statusItem.button?.image = icon
+        } else {
+            statusItem.button?.image = NSImage(systemSymbolName: "shippingbox.fill", accessibilityDescription: "Encomendas")
+        }
         statusItem.button?.toolTip = "Encomendas"
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
@@ -320,7 +327,7 @@ struct DashboardView: View {
                     }
                 }
             }
-            Text(model.hasToken ? "v0.7.1 · 17TRACK · consultas a cada 3 h" : "v0.7.1 · Configure a chave 17TRACK para receber eventos")
+            Text(model.hasToken ? "v0.7.2 · 17TRACK · consultas a cada 3 h" : "v0.7.2 · Configure a chave 17TRACK para receber eventos")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
         }
         .padding(16)
