@@ -48,20 +48,24 @@ final class AppModel: ObservableObject {
         if hasToken { refresh(parcel.id) }
     }
 
-    func rename(_ id: UUID, to title: String) {
-        guard var parcel = parcels.first(where: { $0.id == id }) else { return }
+    @discardableResult
+    func updateParcel(_ id: UUID, title: String, code: String, carrier: CarrierInfo?) -> Bool {
+        guard var parcel = parcels.first(where: { $0.id == id }) else { return false }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        let number = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !name.isEmpty, !number.isEmpty else { message = "Informe nome e código de rastreio."; return false }
+        guard !parcels.contains(where: { $0.id != id && $0.trackingCode == number }) else {
+            message = "Este código já foi cadastrado."
+            return false
+        }
+        let changedTracking = number != parcel.trackingCode || carrier?.code != parcel.selectedCarrierCode
         parcel.title = name
-        save(parcel)
-    }
-
-    func changeCarrier(_ id: UUID, to carrier: CarrierInfo?) {
-        guard var parcel = parcels.first(where: { $0.id == id }) else { return }
+        guard changedTracking else { return save(parcel) }
+        parcel.trackingCode = number
         parcel.selectedCarrierCode = carrier?.code
         parcel.carrierCode = carrier?.code
         parcel.carrier = carrier?.name ?? "A identificar"
-        parcel.trackingURL = carrier?.code == 2151 ? (TrackingLink.correiosURL(for: parcel.trackingCode) ?? carrier?.websiteURL) : carrier?.websiteURL
+        parcel.trackingURL = carrier?.code == 2151 ? (TrackingLink.correiosURL(for: number) ?? carrier?.websiteURL) : carrier?.websiteURL
         parcel.seventeenTrackRegistered = nil
         parcel.lastCheckedAt = nil
         parcel.phase = .awaiting
@@ -69,13 +73,14 @@ final class AppModel: ObservableObject {
         parcel.lastEventAt = nil
         parcel.location = ""
         parcel.estimatedDelivery = nil
-        parcel.lookupMessage = "Consultando com a transportadora escolhida…"
-        pendingRetries[id] = 0
-        save(parcel)
+        parcel.lookupMessage = hasToken ? "Consultando o código atualizado…" : "Configure a chave 17TRACK para buscar atualizações"
+        pendingRetries[id] = nil
+        guard save(parcel) else { return false }
         if hasToken {
             if loading.contains(id) { deferredRefresh.insert(id) }
             else { refresh(id) }
         }
+        return true
     }
 
     func remove(_ id: UUID) {
@@ -125,6 +130,7 @@ final class AppModel: ObservableObject {
                                                                     carrierCode: parcel.selectedCarrierCode,
                                                                     token: token)
                     guard apiToken == token, var registered = parcels.first(where: { $0.id == id }),
+                          registered.trackingCode == parcel.trackingCode,
                           registered.selectedCarrierCode == parcel.selectedCarrierCode else { finishRefresh(id); return }
                     registered.seventeenTrackRegistered = true
                     registered.carrierCode = carrierCode
@@ -154,6 +160,7 @@ final class AppModel: ObservableObject {
             } catch {
                 guard apiToken == token else { finishRefresh(id); return }
                 guard var current = parcels.first(where: { $0.id == id }),
+                      current.trackingCode == parcel.trackingCode,
                       current.selectedCarrierCode == parcel.selectedCarrierCode else { finishRefresh(id); return }
                 current.lookupMessage = error.localizedDescription
                 current.lastCheckedAt = .now
@@ -171,20 +178,24 @@ final class AppModel: ObservableObject {
     }
 
     private func schedulePendingRetry(_ id: UUID) {
+        guard let parcel = parcels.first(where: { $0.id == id }) else { return }
+        let trackingCode = parcel.trackingCode
+        let selectedCarrierCode = parcel.selectedCarrierCode
         let attempt = pendingRetries[id, default: 0]
         let delays: [TimeInterval] = [25, 90, 240]
         guard attempt < delays.count else { return }
         pendingRetries[id] = attempt + 1
         Task {
             try? await Task.sleep(for: .seconds(delays[attempt]))
-            guard parcels.contains(where: { $0.id == id }), hasToken else { return }
+            guard parcels.contains(where: { $0.id == id && $0.trackingCode == trackingCode && $0.selectedCarrierCode == selectedCarrierCode }), hasToken else { return }
             refresh(id)
         }
     }
 
-    private func save(_ parcel: Parcel) {
-        do { try store.upsert(parcel); parcels = store.parcels }
-        catch { message = error.localizedDescription }
+    @discardableResult
+    private func save(_ parcel: Parcel) -> Bool {
+        do { try store.upsert(parcel); parcels = store.parcels; return true }
+        catch { message = error.localizedDescription; return false }
     }
 }
 
@@ -304,12 +315,12 @@ struct DashboardView: View {
                         EmptyViewCard(hasToken: model.hasToken)
                     } else {
                         ForEach(model.parcels.sorted(by: parcelSort)) { parcel in
-                            ParcelCard(parcel: parcel, loading: model.loading.contains(parcel.id), onRefresh: { model.refresh(parcel.id) }, onRemove: { model.remove(parcel.id) }, onRename: { model.rename(parcel.id, to: $0) }, onChangeCarrier: { model.changeCarrier(parcel.id, to: $0) })
+                            ParcelCard(parcel: parcel, loading: model.loading.contains(parcel.id), onRefresh: { model.refresh(parcel.id) }, onRemove: { model.remove(parcel.id) }, onSave: { model.updateParcel(parcel.id, title: $0, code: $1, carrier: $2) })
                         }
                     }
                 }
             }
-            Text(model.hasToken ? "v0.7 · 17TRACK · consultas a cada 3 h" : "v0.7 · Configure a chave 17TRACK para receber eventos")
+            Text(model.hasToken ? "v0.7.1 · 17TRACK · consultas a cada 3 h" : "v0.7.1 · Configure a chave 17TRACK para receber eventos")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
         }
         .padding(16)
@@ -377,10 +388,8 @@ struct ParcelCard: View {
     let loading: Bool
     let onRefresh: () -> Void
     let onRemove: () -> Void
-    let onRename: (String) -> Void
-    let onChangeCarrier: (CarrierInfo?) -> Void
-    @State private var showingRename = false
-    @State private var showingCarrier = false
+    let onSave: (String, String, CarrierInfo?) -> Bool
+    @State private var showingEdit = false
     @State private var showingDelete = false
 
     var body: some View {
@@ -393,14 +402,13 @@ struct ParcelCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(parcel.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-                        .onTapGesture(count: 2) { showingRename = true }
+                        .onTapGesture(count: 2) { showingEdit = true }
                     Spacer()
-                    Button { showingRename = true } label: {
+                    Button { showingEdit = true } label: {
                         Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(.secondary)
-                    }.buttonStyle(.plain).help("Renomear encomenda")
+                    }.buttonStyle(.plain).help("Editar encomenda")
                     Menu {
-                        Button("Renomear…") { showingRename = true }
-                        Button("Alterar transportadora…") { showingCarrier = true }
+                        Button("Editar nome, código e transportadora…") { showingEdit = true }
                         Button("Consultar agora", action: onRefresh)
                         if let url = parcel.trackingURL ?? TrackingLink.correiosURL(for: parcel.trackingCode) {
                             Button("Site da transportadora") { NSWorkspace.shared.open(url) }
@@ -439,20 +447,9 @@ struct ParcelCard: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 15).fill(Color.primary.opacity(0.07)))
-        .sheet(isPresented: $showingRename) {
-            RenameParcelView(initial: parcel.title) { newName in
-                onRename(newName)
-                showingRename = false
-            }
-        }
+        .sheet(isPresented: $showingEdit) { EditParcelView(parcel: parcel, onSave: onSave) }
         .confirmationDialog("Excluir esta encomenda?", isPresented: $showingDelete) {
             Button("Excluir", role: .destructive, action: onRemove)
-        }
-        .sheet(isPresented: $showingCarrier) {
-            SelectCarrierView(initial: CarrierCatalog.find(code: parcel.selectedCarrierCode)) { selected in
-                onChangeCarrier(selected)
-                showingCarrier = false
-            }
         }
     }
 
@@ -578,36 +575,51 @@ struct CarrierSearchPicker: View {
     }
 }
 
-struct RenameParcelView: View {
-    let onSave: (String) -> Void
+struct EditParcelView: View {
+    let onSave: (String, String, CarrierInfo?) -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
+    @State private var code: String
+    @State private var carrier: CarrierInfo?
+    @State private var errorMessage: String?
 
-    init(initial: String, onSave: @escaping (String) -> Void) {
-        _name = State(initialValue: initial)
+    init(parcel: Parcel, onSave: @escaping (String, String, CarrierInfo?) -> Bool) {
+        _name = State(initialValue: parcel.title)
+        _code = State(initialValue: parcel.trackingCode)
+        _carrier = State(initialValue: CarrierCatalog.find(code: parcel.selectedCarrierCode))
         self.onSave = onSave
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Renomear encomenda").font(.title2.bold())
+            Text("Editar encomenda").font(.title2.bold())
+            Text("Alterar o código ou a transportadora inicia uma nova consulta na 17TRACK.")
+                .font(.caption).foregroundStyle(.secondary)
             TextField("Nome da encomenda", text: $name)
                 .onSubmit(save)
+            TextField("Código de rastreio", text: $code)
+                .onSubmit(save)
+            CarrierSearchPicker(selection: $carrier)
+            if let errorMessage {
+                Text(errorMessage).font(.caption).foregroundStyle(.red)
+            }
             HStack {
                 Button("Cancelar") { dismiss() }
                 Spacer()
                 Button("Salvar", action: save)
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(20)
-        .frame(width: 340)
+        .frame(width: 370)
     }
 
     private func save() {
         let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return }
-        onSave(cleaned)
+        let number = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !cleaned.isEmpty, !number.isEmpty else { return }
+        if onSave(cleaned, number, carrier) { dismiss() }
+        else { errorMessage = "Não foi possível salvar. Confira se o código já está cadastrado." }
     }
 }
 
@@ -626,27 +638,6 @@ struct AddParcelView: View {
             TextField("Código de rastreio", text: $code)
             CarrierSearchPicker(selection: $carrier)
             HStack { Button("Cancelar") { dismiss() }; Spacer(); Button("Adicionar") { onSave(name, code, carrier) }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
-        }.padding(20).frame(width: 370)
-    }
-}
-
-struct SelectCarrierView: View {
-    let onSave: (CarrierInfo?) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var carrier: CarrierInfo?
-
-    init(initial: CarrierInfo?, onSave: @escaping (CarrierInfo?) -> Void) {
-        _carrier = State(initialValue: initial)
-        self.onSave = onSave
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Transportadora").font(.title2.bold())
-            Text("Escolha uma transportadora ou deixe a detecção automática.")
-                .font(.caption).foregroundStyle(.secondary)
-            CarrierSearchPicker(selection: $carrier)
-            HStack { Button("Cancelar") { dismiss() }; Spacer(); Button("Salvar e consultar") { onSave(carrier) } }
         }.padding(20).frame(width: 370)
     }
 }
