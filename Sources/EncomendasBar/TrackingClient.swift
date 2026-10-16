@@ -3,24 +3,38 @@ import Security
 import TrackingCore
 
 struct TrackingClient {
-    static func fetch(code: String, token: String) async throws -> TrackingResult {
-        let endpoint = URL(string: "https://api.17track.net/track/v2.4/getRealTimeTrackInfo")!
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(token, forHTTPHeaderField: "17token")
-        request.timeoutInterval = 35
-        request.httpBody = try JSONSerialization.data(withJSONObject: [["number": code, "cacheLevel": 0]])
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw TrackingError.provider("Falha de comunicação com o 17TRACK")
+    static func fetch(code: String, trackerId: String?, token: String) async throws -> Ship24Result {
+        let url: URL
+        var request: URLRequest
+        if let trackerId {
+            guard let encoded = trackerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { throw TrackingError.invalidResponse }
+            url = URL(string: "https://api.ship24.com/public/v1/trackers/\(encoded)/results")!
+            request = URLRequest(url: url)
+            request.httpMethod = "GET"
+        } else {
+            url = URL(string: "https://api.ship24.com/public/v1/trackers/track")!
+            request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["trackingNumber": code])
+            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         }
-        return try TrackingResult.parse17Track(data)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 75
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw TrackingError.invalidResponse }
+        if !(200..<300).contains(http.statusCode) {
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let errors = root["errors"] as? [[String: Any]], let first = errors.first {
+                throw TrackingError.provider(first["message"] as? String ?? "Erro da Ship24 (\(http.statusCode))")
+            }
+            throw TrackingError.provider("Erro da Ship24 (\(http.statusCode))")
+        }
+        return try Ship24Result.parse(data)
     }
 }
 
 enum TokenStore {
-    private static let service = "br.com.encomendasbar.17track"
+    private static let service = "br.com.encomendasbar.ship24"
     private static let account = "api-token"
 
     static func read() -> String? {

@@ -4,6 +4,7 @@ public enum DeliveryPhase: String, Codable, CaseIterable, Identifiable, Sendable
     case awaiting = "Aguardando envio"
     case inTransit = "Em transporte"
     case outForDelivery = "Saiu para entrega"
+    case availableForPickup = "Disponível para retirada"
     case delivered = "Entregue"
     case attention = "Atenção"
 
@@ -24,6 +25,7 @@ public struct Parcel: Codable, Identifiable, Equatable, Sendable {
     public var lookupMessage: String?
     public var lastCheckedAt: Date?
     public var carrierCode: Int?
+    public var ship24TrackerId: String?
 
     public init(id: UUID = UUID(), title: String, carrier: String, trackingCode: String = "", trackingURL: URL? = nil, phase: DeliveryPhase = .awaiting, lastEvent: String = "", location: String = "", estimatedDelivery: Date? = nil, updatedAt: Date = .now) {
         self.id = id
@@ -39,11 +41,13 @@ public struct Parcel: Codable, Identifiable, Equatable, Sendable {
         self.lookupMessage = nil
         self.lastCheckedAt = nil
         self.carrierCode = nil
+        self.ship24TrackerId = nil
     }
 
     public func timingDescription(relativeTo now: Date = .now, calendar: Calendar = .current) -> String {
         if phase == .delivered { return "Entregue" }
         if phase == .outForDelivery { return "Saiu para entrega" }
+        if phase == .availableForPickup { return "Pronta para retirada" }
         guard let estimatedDelivery else { return "Sem previsão" }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: estimatedDelivery)).day ?? 0
         if days < 0 { return "Previsão vencida" }

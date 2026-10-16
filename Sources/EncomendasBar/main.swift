@@ -21,7 +21,7 @@ final class AppModel: ObservableObject {
         guard !name.isEmpty, !number.isEmpty else { message = "Informe nome e código de rastreio."; return }
         guard !parcels.contains(where: { $0.trackingCode == number }) else { message = "Este código já foi cadastrado."; return }
         var parcel = Parcel(title: name, carrier: CarrierGuess.from(code: number) ?? "A identificar", trackingCode: number)
-        parcel.lookupMessage = hasToken ? "Aguardando consulta" : "Configure a chave 17TRACK para buscar atualizações"
+        parcel.lookupMessage = hasToken ? "Aguardando consulta" : "Configure a chave Ship24 para buscar atualizações"
         save(parcel)
         if hasToken { refresh(parcel.id) }
     }
@@ -40,8 +40,13 @@ final class AppModel: ObservableObject {
     }
 
     func setToken(_ token: String) {
-        guard TokenStore.save(token.trimmingCharacters(in: .whitespacesAndNewlines)) else { message = "Não foi possível salvar a chave no Chaves do macOS."; return }
+        let previous = TokenStore.read()
+        let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard TokenStore.save(cleaned) else { message = "Não foi possível salvar a chave no Chaves do macOS."; return }
         hasToken = TokenStore.read() != nil
+        if !cleaned.isEmpty && cleaned != previous {
+            for var parcel in parcels { parcel.ship24TrackerId = nil; save(parcel) }
+        }
         message = hasToken ? "Chave salva. Consultando as encomendas…" : "Chave removida."
         if hasToken { refreshAll(force: true) }
     }
@@ -49,7 +54,7 @@ final class AppModel: ObservableObject {
     func refreshAll(force: Bool = false) {
         guard hasToken else { return }
         for parcel in parcels where !parcel.trackingCode.isEmpty && parcel.phase != .delivered {
-            if force || parcel.lastCheckedAt == nil || Date().timeIntervalSince(parcel.lastCheckedAt!) > 10_800 {
+            if force || parcel.ship24TrackerId == nil || parcel.lastCheckedAt == nil || Date().timeIntervalSince(parcel.lastCheckedAt!) > 10_800 {
                 refresh(parcel.id)
             }
         }
@@ -61,10 +66,11 @@ final class AppModel: ObservableObject {
         loading.insert(id)
         Task {
             do {
-                let result = try await TrackingClient.fetch(code: parcel.trackingCode, token: token)
+                let result = try await TrackingClient.fetch(code: parcel.trackingCode, trackerId: parcel.ship24TrackerId, token: token)
+                guard TokenStore.read() == token else { loading.remove(id); return }
                 guard var current = parcels.first(where: { $0.id == id }), current.trackingCode == parcel.trackingCode else { loading.remove(id); return }
                 current.carrier = result.carrier ?? current.carrier
-                current.carrierCode = result.carrierCode
+                current.ship24TrackerId = result.trackerId
                 current.phase = result.phase
                 current.lastEvent = result.lastEvent ?? ""
                 current.location = result.location ?? ""
@@ -74,6 +80,7 @@ final class AppModel: ObservableObject {
                 current.lookupMessage = result.statusMessage
                 save(current)
             } catch {
+                guard TokenStore.read() == token else { loading.remove(id); return }
                 guard var current = parcels.first(where: { $0.id == id }) else { loading.remove(id); return }
                 current.lookupMessage = error.localizedDescription
                 current.lastCheckedAt = .now
@@ -148,7 +155,7 @@ struct DashboardView: View {
                     .buttonStyle(PillButtonStyle(tint: .white, foreground: panel))
                 Button { model.refreshAll(force: true) } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(PillButtonStyle(tint: secondary, foreground: .white))
-                    .help("Consultar agora; pode consumir créditos da API")
+                    .help("Consultar encomendas agora")
                 Button { showingSettings = true } label: { Image(systemName: "gearshape") }
                     .buttonStyle(PillButtonStyle(tint: secondary, foreground: .white))
                     .help("Configurar rastreio")
@@ -171,7 +178,7 @@ struct DashboardView: View {
                     }
                 }
             }
-            Text(model.hasToken ? "Fonte: 17TRACK · consultas a cada 3 h" : "Conecte o 17TRACK para receber eventos automaticamente")
+            Text(model.hasToken ? "Fonte: Ship24 · consultas a cada 3 h" : "Conecte a Ship24 para receber eventos automaticamente")
                 .font(.system(size: 10)).foregroundStyle(.white.opacity(0.45))
         }
         .padding(16)
@@ -272,6 +279,7 @@ struct ParcelCard: View {
         switch parcel.phase {
         case .delivered: .green
         case .outForDelivery: .mint
+        case .availableForPickup: .mint
         case .attention: .orange
         case .inTransit: .cyan
         case .awaiting: .gray
@@ -282,6 +290,7 @@ struct ParcelCard: View {
         case .awaiting: 0.18
         case .inTransit: 0.55
         case .outForDelivery: 0.85
+        case .availableForPickup: 0.85
         case .delivered: 1
         case .attention: 0.55
         }
@@ -313,12 +322,12 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Fonte de rastreio").font(.title2.bold())
-            Text("17TRACK consulta eventos e tenta identificar a transportadora pelo código. A API exige uma chave própria e pode consumir créditos. Algumas transportadoras ainda exigem dados extras.")
+            Text("A Ship24 acompanha cada código e tenta identificar a transportadora. O plano gratuito cobre até 10 novas encomendas por mês; algumas transportadoras podem exigir dados extras.")
                 .font(.caption).foregroundStyle(.secondary)
-            Link("Criar conta e obter chave no 17TRACK ↗", destination: URL(string: "https://api.17track.net/en")!)
+            Link("Criar conta e obter chave na Ship24 ↗", destination: URL(string: "https://dashboard.ship24.com/")!)
                 .font(.caption)
-            SecureField(hasToken ? "Chave já configurada" : "Chave de API 17TRACK", text: $token)
-            Text("A chave fica no Chaves do macOS. O código da encomenda é enviado ao 17TRACK para consulta.")
+            SecureField(hasToken ? "Chave já configurada" : "Chave de API Ship24", text: $token)
+            Text("A chave fica no Chaves do macOS. O código da encomenda é enviado à Ship24 para consulta.")
                 .font(.caption2).foregroundStyle(.secondary)
             HStack {
                 if hasToken { Button("Remover chave", role: .destructive) { onSave("") } }
