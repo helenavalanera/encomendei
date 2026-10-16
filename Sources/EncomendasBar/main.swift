@@ -412,7 +412,7 @@ struct ParcelCard: View {
                     Text(parcel.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
                         .onTapGesture(count: 2) { showingEdit = true }
                     Spacer()
-                    if parcel.phase == .delivered {
+                    if canMarkReceived {
                         Button(action: onRemove) {
                             Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(.green)
                         }.buttonStyle(.plain).help("Recebi. Remover da lista")
@@ -450,8 +450,8 @@ struct ParcelCard: View {
                     Label("Previsão: \(estimate.formatted(date: .abbreviated, time: .omitted))", systemImage: "calendar")
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                 }
-                if parcel.phase == .delivered {
-                    Text("Recebeu? Toque no ✓ para remover da lista.")
+                if canMarkReceived {
+                    Text(parcel.phase == .delivered ? "Recebeu? Toque no ✓ para remover da lista." : "Chegou? Toque no ✓ para remover da lista.")
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 if loading {
@@ -478,6 +478,10 @@ struct ParcelCard: View {
         }
         .onAppear { if loading && loadingSince == nil { loadingSince = .now } }
         .onChange(of: loading) { isLoading in loadingSince = isLoading ? .now : nil }
+    }
+
+    private var canMarkReceived: Bool {
+        parcel.phase == .delivered || parcel.phase == .outForDelivery
     }
 
     private func elapsedSeconds(at date: Date) -> Int {
