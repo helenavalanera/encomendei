@@ -26,6 +26,7 @@ public struct Parcel: Codable, Identifiable, Equatable, Sendable {
     public var lastCheckedAt: Date?
     public var carrierCode: Int?
     public var ship24TrackerId: String?
+    public var seventeenTrackRegistered: Bool?
 
     public init(id: UUID = UUID(), title: String, carrier: String, trackingCode: String = "", trackingURL: URL? = nil, phase: DeliveryPhase = .awaiting, lastEvent: String = "", location: String = "", estimatedDelivery: Date? = nil, updatedAt: Date = .now) {
         self.id = id
@@ -42,6 +43,7 @@ public struct Parcel: Codable, Identifiable, Equatable, Sendable {
         self.lastCheckedAt = nil
         self.carrierCode = nil
         self.ship24TrackerId = nil
+        self.seventeenTrackRegistered = nil
     }
 
     public func timingDescription(relativeTo now: Date = .now, calendar: Calendar = .current) -> String {

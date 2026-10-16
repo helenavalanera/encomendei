@@ -8,7 +8,7 @@ public final class APIKeyStore {
             self.fileURL = fileURL
         } else {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            self.fileURL = base.appendingPathComponent("EncomendasBar", isDirectory: true).appendingPathComponent("ship24-api-key.txt")
+            self.fileURL = base.appendingPathComponent("EncomendasBar", isDirectory: true).appendingPathComponent("17track-api-key.txt")
         }
     }
 
