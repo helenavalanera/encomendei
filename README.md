@@ -12,6 +12,7 @@ Você cadastra o nome e o código de rastreio. O app consulta o código e mostra
 2. Escolha **Adicionar** e informe o nome da encomenda e o código de rastreio. Se quiser, escolha a transportadora numa lista com busca; se não escolher, o app tenta descobrir sozinho.
 3. O app consulta o código e volta a consultar a cada três horas enquanto estiver aberto.
 4. Cada encomenda aparece em um cartão. O lápis permite editar nome, código e transportadora.
+   A previsão de entrega só aparece quando a 17TRACK informa uma data. O app não calcula nem estima prazos por conta própria.
 5. Enquanto a consulta está em andamento, o cartão mostra um indicador de carregamento com o tempo decorrido. Quando a encomenda consta como "Saiu para entrega" ou "Entregue", aparece um ✓ verde para removê-la da lista.
 
 O app não inventa informação. Se a transportadora ainda não mandou nenhum evento, o cartão fica sem evento em vez de mostrar um palpite.

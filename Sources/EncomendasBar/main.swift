@@ -436,7 +436,7 @@ struct ParcelCard: View {
                         Button("Excluir…", role: .destructive) { showingDelete = true }
                     } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary) }.menuStyle(.borderlessButton).frame(width: 24)
                 }
-                Text("\(parcel.phase.rawValue) · \(parcel.timingDescription())")
+                Text(statusLine)
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
                 Text(parcel.carrier.isEmpty ? "Transportadora a identificar" : parcel.carrier)
                     .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -478,6 +478,16 @@ struct ParcelCard: View {
         }
         .onAppear { if loading && loadingSince == nil { loadingSince = .now } }
         .onChange(of: loading) { isLoading in loadingSince = isLoading ? .now : nil }
+    }
+
+    private var statusLine: String {
+        switch parcel.phase {
+        case .delivered, .outForDelivery, .availableForPickup:
+            return parcel.phase.rawValue
+        default:
+            guard parcel.estimatedDelivery != nil else { return parcel.phase.rawValue }
+            return "\(parcel.phase.rawValue) · \(parcel.timingDescription())"
+        }
     }
 
     private var canMarkReceived: Bool {
